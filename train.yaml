@@ -10,16 +10,16 @@ lr: 0.001
 seed: 42
 
 server_device: cpu
-client_device: cpu
+client_device: cuda
 transport: mpi
-master_addr: 127.0.0.1
+master_addr: wukong0
 master_port: 0
 chunk_elements: 1048576
 
 # Set both paths to train a local Hugging Face Llama checkpoint.
 # Relative paths are resolved from this YAML file's directory.
-model_dir: null
-data: null
+model_dir: /home/ahmadhossein/Llama-3.2-400M-Instruct-85k
+data: /home/ahmadhossein/c4/en/c4-train.00000-of-01024.json.gz
 text_field: text
 max_documents: 1000
 bf16: false

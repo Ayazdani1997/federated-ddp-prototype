@@ -112,3 +112,61 @@ OMP_NUM_THREADS=1 mpiexec -f hosts.txt \
 
 The three command segments form one MPI job. The first launches rank 0
 and the next two set GPU visibility separately for ranks 1 and 2.
+
+## One client with two GPU workers
+
+This example places the CPU server on one node and both workers of a
+single client on another node. Each worker is an MPI process with its
+own GPU.
+
+```text
+MPI job (3 ranks)
+├── fed-server  rank 0  FedAvg server, CPU
+└── fed-client
+    ├── rank 1  Worker 0 and client leader, first visible GPU
+    └── rank 2  Worker 1, second visible GPU
+```
+
+Save this configuration as `two-workers.yaml` in the project directory.
+The two workers average gradients within the client using NCCL. The client
+leader exchanges model parameters with the CPU server using MPI.
+
+```yaml
+clients: 1
+workers_per_client: 2
+server_device: cpu
+client_device: cuda
+transport: mpi
+master_addr: fed-server
+master_port: 29500
+output: two-workers.pt
+```
+
+Set `master_addr` to the server's reachable hostname or IP and choose a free
+TCP port the client node can reach. Replace the example hostnames in the
+following MPICH/Hydra hostfile and save it as `hosts-two-workers.txt`.
+The `:2` entry gives the client node two MPI process slots.
+
+```text
+fed-server:1
+fed-client:2
+```
+
+From the project directory, launch the server and both workers as one MPI job.
+
+```bash
+python="$PWD/.venv/bin/python"
+train="$PWD/train.py"
+config="$PWD/two-workers.yaml"
+client_gpus=0,1
+
+OMP_NUM_THREADS=1 mpiexec -f hosts-two-workers.txt \
+  -n 1 "$python" "$train" --config "$config" : \
+  -n 2 -env CUDA_VISIBLE_DEVICES "$client_gpus" "$python" "$train" --config "$config"
+```
+
+Both client workers see the same GPU list. The launcher assigns rank 1
+to the first GPU and rank 2 to the second. For example, set
+`client_gpus=2,3` to use physical GPUs 2 and 3 on the client node. PyTorch
+sees those selected GPUs as `cuda:0` and `cuda:1`. The
+`workers_per_client` setting applies uniformly to every client.

@@ -1,0 +1,27 @@
+# Shared settings for the server and all client workers.
+# This profile runs the synthetic smoke test on one host.
+clients: 2
+workers_per_client: 2
+rounds: 2
+local_steps: 3
+batch_size: 2
+sequence_length: 16
+lr: 0.001
+seed: 42
+
+server_device: cpu
+client_device: cpu
+transport: mpi
+master_addr: 127.0.0.1
+master_port: 0
+chunk_elements: 1048576
+
+# Set both paths to train a local Hugging Face Llama checkpoint.
+# Relative paths are resolved from this YAML file's directory.
+model_dir: null
+data: null
+text_field: text
+max_documents: 1000
+bf16: false
+gradient_checkpointing: false
+output: smoke.pt

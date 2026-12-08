@@ -1,0 +1,19 @@
+# Python virtual environments
+.venv/
+.venv-*/
+venv/
+
+# Python bytecode and tool caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Training outputs
+*.pt
+*.pth
+*.safetensors
+
+# Local cluster host list
+/hosts.txt

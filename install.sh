@@ -2,15 +2,15 @@
 set -euo pipefail
 
 project_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-venv_dir="${VENV_DIR:-$project_dir/.venv}"
-python_bin="${PYTHON_BIN:-python3}"
-mpi_compiler="${MPICC:-mpicc}"
-mpi_launcher="${MPIEXEC:-mpiexec}"
-torch_index="${TORCH_INDEX_URL:-https://download.pytorch.org/whl/cu126}"
+venv_dir="${VENV_DIR:-$project_dir/.venv-openmpi}"
+conda_bin="${CONDA_EXE:-conda}"
+python_version="${PYTHON_VERSION:-3.11}"
+cuda_version="${CUDA_VERSION:-12.6}"
 
 if [[ "${1:-}" == "--help" ]]; then
     printf '%s\n' 'Usage: ./install.sh' \
-        'Environment overrides: PYTHON_BIN, VENV_DIR, MPICC, MPIEXEC, TORCH_INDEX_URL.'
+        'Creates a project-local Conda environment with Open MPI and CUDA PyTorch.' \
+        'Environment overrides: CONDA_EXE, VENV_DIR, PYTHON_VERSION, CUDA_VERSION.'
     exit 0
 fi
 if (( $# != 0 )); then
@@ -18,40 +18,45 @@ if (( $# != 0 )); then
     exit 2
 fi
 
-for executable in "$python_bin" "$mpi_compiler" "$mpi_launcher"; do
-    if ! command -v "$executable" >/dev/null; then
-        printf 'Required command not found: %s\n' "$executable" >&2
-        exit 1
-    fi
-done
+if ! command -v "$conda_bin" >/dev/null; then
+    printf 'Conda not found. Put conda on PATH or set CONDA_EXE.\n' >&2
+    exit 1
+fi
 
-if [[ ! -x "$venv_dir/bin/python" ]] || ! "$venv_dir/bin/python" -m pip --version >/dev/null 2>&1; then
-    "$python_bin" -m venv "$venv_dir"
+if [[ -f "$venv_dir/conda-meta/history" ]]; then
+    operation=install
+elif [[ -e "$venv_dir" || -L "$venv_dir" ]]; then
+    printf '%s exists and is not a Conda environment. Choose another VENV_DIR.\n' \
+        "$venv_dir" >&2
+    exit 1
+else
+    operation=create
 fi
-python="$venv_dir/bin/python"
-torch_install_options=()
-if "$python" -c 'import torch; raise SystemExit(0 if torch.version.cuda is None else 1)' 2>/dev/null; then
-    torch_install_options+=(--force-reinstall)
-fi
-"$python" -m pip install "${torch_install_options[@]}" --index-url "$torch_index" torch
-"$python" - <<'PY'
+
+# Resolve CUDA packages even when installing on a CPU-only server or login node.
+CONDA_OVERRIDE_CUDA="${CONDA_OVERRIDE_CUDA:-$cuda_version}" "$conda_bin" "$operation" \
+    --yes --prefix "$venv_dir" --override-channels --channel conda-forge \
+    --strict-channel-priority \
+    "python=$python_version" "cuda-version=$cuda_version" 'pytorch=*=cuda*' \
+    openmpi mpi4py numpy transformers sentencepiece protobuf pyyaml
+
+"$venv_dir/bin/mpirun" --version
+"$venv_dir/bin/python" - <<'PY'
+import mpi4py
 import torch
+import yaml
+from transformers import AutoModelForCausalLM, AutoTokenizer
+
+mpi4py.rc.initialize = False
+from mpi4py import MPI
 
 if torch.version.cuda is None:
     raise SystemExit("Expected a CUDA build of PyTorch")
-PY
-"$python" -m pip install numpy transformers sentencepiece protobuf pyyaml
-# Build against the site's MPI compiler to use the same runtime as mpiexec.
-MPI4PY_BUILD_MPICC="$mpi_compiler" "$python" -m pip install \
-    --no-cache-dir --no-binary=mpi4py mpi4py
-
-"$python" - <<'PY'
-import torch
-import yaml
-from mpi4py import MPI
-from transformers import AutoModelForCausalLM, AutoTokenizer
+mpi_version = MPI.Get_library_version().splitlines()[0]
+if "Open MPI" not in mpi_version:
+    raise SystemExit(f"Expected Open MPI, found: {mpi_version}")
 
 print("PyTorch:", torch.__version__, "| CUDA build:", torch.version.cuda)
-print("MPI:", MPI.Get_library_version().splitlines()[0])
+print("MPI:", mpi_version)
 PY
 printf 'Installed in %s\n' "$venv_dir"

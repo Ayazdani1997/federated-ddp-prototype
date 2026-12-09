@@ -1,7 +1,7 @@
 # Shared settings for the server and all client workers.
 # This profile runs the synthetic smoke test on one host.
-clients: 2
-workers_per_client: 2
+clients: 1
+workers_per_client: 1
 rounds: 2
 local_steps: 3
 batch_size: 2
@@ -24,4 +24,4 @@ text_field: text
 max_documents: 1000
 bf16: false
 gradient_checkpointing: false
-output: smoke.pt
+output: null

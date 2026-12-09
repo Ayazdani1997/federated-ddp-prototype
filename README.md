@@ -30,22 +30,29 @@ MPI job (3 ranks)
 
 ## Install
 
-Use Python 3.11 or newer with `venv` and pip, plus an MPI installation that
-provides `mpicc`, MPI headers, and `mpiexec`. On a cluster, load the MPI
-module before installing and running. The installer creates `.venv`,
-installs CUDA 12.6 PyTorch and the Llama and YAML dependencies, and builds
-mpi4py against your MPI compiler. Set `TORCH_INDEX_URL` to select a CUDA
-wheel index compatible with your driver.
-[PyTorch install selector](https://pytorch.org/get-started/locally/) · [mpi4py installation guide](https://mpi4py.readthedocs.io/en/stable/install.html)
+Install Conda first, then run the installer from the project directory.
+It creates a Conda environment at `.venv-openmpi` inside the repository
+with Python 3.11, Open MPI, mpi4py, CUDA 12.6 PyTorch, and the training
+dependencies. The installer uses conda-forge and can resolve the CUDA
+packages on a CPU-only server. Choose a CUDA version supported by the
+drivers on the GPU nodes.
+[Conda project-local environments](https://docs.conda.io/projects/conda/en/stable/user-guide/tasks/manage-environments.html) · [conda-forge CUDA packages](https://conda-forge.org/docs/user/cuda/)
 
 ```bash
 cd /home/ahmadhossein/federated-ddp-prototype
 ./install.sh
 ```
 
-Set `PYTHON_BIN` to choose the installer interpreter, `VENV_DIR` to choose
-the Python environment, and `MPICC` or `MPIEXEC` to select site-specific
-MPI binaries. Use a compiler and launcher from the same MPI installation.
+Set `CONDA_EXE` to select the Conda executable, `PYTHON_VERSION` or
+`CUDA_VERSION` to select package versions, and `VENV_DIR` to choose another
+environment path. An existing Python `venv` can stay in `.venv`.
+`./run.sh` uses the Open MPI launcher from `.venv-openmpi` by default.
+For a multi-node run, use the explicit placement commands below.
+
+Make the same environment available at the same absolute path on every
+node. Use matching Open MPI versions and ensure the launch node can reach
+the other nodes over SSH when running outside a cluster scheduler.
+[Open MPI SSH launch prerequisites](https://docs.open-mpi.org/en/main/launching-apps/ssh.html)
 
 ## Two GPU clients on separate nodes
 
@@ -74,40 +81,31 @@ to the YAML file.
 
 On each client node, run `nvidia-smi -L` to find the GPU index or UUID you
 want that worker to use. Allocate that GPU through your scheduler if
-applicable. When using MPICH/Hydra directly, pass the selected index or UUID
-to the client process with `CUDA_VISIBLE_DEVICES`. PyTorch sees that single
-visible GPU as `cuda:0`. GPU indices are local to each node, so choosing
-GPU 0 on both client nodes still gives each worker a separate GPU.
+applicable. Pass the selected index or UUID to the client process with
+`CUDA_VISIBLE_DEVICES`. PyTorch sees that single visible GPU as `cuda:0`.
+GPU indices are local to each node, so choosing GPU 0 on both client nodes
+gives each worker a separate GPU.
 
 ### 3. Launch one MPI job
 
-For MPICH/Hydra, save the following as `hosts.txt`. Replace these names
-with your actual hostnames, keeping the server first. Each entry gets one
-rank. If a scheduler manages placement and GPU visibility, use its
-equivalent launch options to keep rank 0 on the server and each other
-rank on a different client node.
-[MPICH Hydra host file documentation](https://github.com/pmodels/mpich/blob/main/doc/wiki/how_to/Using_the_Hydra_Process_Manager.md)
-
-```text
-fed-server:1
-fed-client1:1
-fed-client2:1
-```
-
-Start the following from the project directory. The project, YAML file,
-and Python environment must be available at the same paths on all nodes.
+Replace `fed-server`, `fed-client1`, and `fed-client2` with the real
+hostnames. Run the command once from the project directory. The project,
+YAML file, and Conda environment must be available at the paths shown on
+all three nodes.
+[Open MPI launcher documentation](https://docs.open-mpi.org/en/v5.0.x/man-openmpi/man1/mpirun.1.html)
 
 ```bash
 client1_gpu=0
 client2_gpu=0
-python="$PWD/.venv/bin/python"
+env_dir="$PWD/.venv-openmpi"
+python="$env_dir/bin/python"
 train="$PWD/train.py"
 config="$PWD/two-clients.yaml"
 
-OMP_NUM_THREADS=1 mpiexec -f hosts.txt \
-  -n 1 "$python" "$train" --config "$config" : \
-  -n 1 -env CUDA_VISIBLE_DEVICES "$client1_gpu" "$python" "$train" --config "$config" : \
-  -n 1 -env CUDA_VISIBLE_DEVICES "$client2_gpu" "$python" "$train" --config "$config"
+OMP_NUM_THREADS=1 "$env_dir/bin/mpirun" \
+  --host fed-server  -n 1 "$python" "$train" --config "$config" : \
+  --host fed-client1 -n 1 env CUDA_VISIBLE_DEVICES="$client1_gpu" "$python" "$train" --config "$config" : \
+  --host fed-client2 -n 1 env CUDA_VISIBLE_DEVICES="$client2_gpu" "$python" "$train" --config "$config"
 ```
 
 The three command segments form one MPI job. The first launches rank 0
@@ -143,26 +141,20 @@ output: two-workers.pt
 ```
 
 Set `master_addr` to the server's reachable hostname or IP and choose a free
-TCP port the client node can reach. Replace the example hostnames in the
-following MPICH/Hydra hostfile and save it as `hosts-two-workers.txt`.
-The `:2` entry gives the client node two MPI process slots.
-
-```text
-fed-server:1
-fed-client:2
-```
-
-From the project directory, launch the server and both workers as one MPI job.
+TCP port the client node can reach. Replace `fed-server` and `fed-client` with
+your actual hostnames. From the project directory, launch the server and
+both workers as one MPI job.
 
 ```bash
-python="$PWD/.venv/bin/python"
+env_dir="$PWD/.venv-openmpi"
+python="$env_dir/bin/python"
 train="$PWD/train.py"
 config="$PWD/two-workers.yaml"
 client_gpus=0,1
 
-OMP_NUM_THREADS=1 mpiexec -f hosts-two-workers.txt \
-  -n 1 "$python" "$train" --config "$config" : \
-  -n 2 -env CUDA_VISIBLE_DEVICES "$client_gpus" "$python" "$train" --config "$config"
+OMP_NUM_THREADS=1 "$env_dir/bin/mpirun" \
+  --host fed-server -n 1 "$python" "$train" --config "$config" : \
+  --host fed-client:2 -n 2 env CUDA_VISIBLE_DEVICES="$client_gpus" "$python" "$train" --config "$config"
 ```
 
 Both client workers see the same GPU list. The launcher assigns rank 1

@@ -2,15 +2,16 @@
 set -euo pipefail
 
 project_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-venv_dir="${VENV_DIR:-$project_dir/.venv}"
-python="$venv_dir/bin/python"
-mpi_launcher="${MPIEXEC:-mpiexec}"
+venv_dir="${VENV_DIR:-$project_dir/.venv-openmpi}"
 
-if [[ ! -x "$python" ]]; then
+if [[ ! -x "$venv_dir/bin/python" ]]; then
     printf 'Python not found at %s. Run %s/install.sh or set VENV_DIR.\n' \
-        "$python" "$project_dir" >&2
+        "$venv_dir/bin/python" "$project_dir" >&2
     exit 1
 fi
+venv_dir="$(cd -- "$venv_dir" && pwd)"
+python="$venv_dir/bin/python"
+mpi_launcher="${MPIEXEC:-$venv_dir/bin/mpirun}"
 
 for arg in "$@"; do
     if [[ "$arg" == "--help" || "$arg" == "-h" ]]; then
